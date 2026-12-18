@@ -1,0 +1,194 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from src import app as app_module
+
+
+@pytest.fixture
+def sample_activities():
+    return {
+        "Chess Club": {
+            "description": "Learn strategies and compete in chess tournaments",
+            "schedule": "Fridays, 3:30 PM - 5:00 PM",
+            "max_participants": 2,
+            "participants": ["existing@example.com"],
+        }
+    }
+
+
+@pytest.fixture
+def client(monkeypatch, sample_activities):
+    monkeypatch.setattr(app_module, "activities", sample_activities)
+
+    with TestClient(app_module.app) as test_client:
+        yield test_client
+
+
+def test_get_activities_returns_activity_data(client, sample_activities):
+    # Arrange
+    expected_activities = sample_activities
+
+    # Act
+    response = client.get("/activities")
+
+    # Assert
+    assert response.status_code == 200
+    assert response.json() == expected_activities
+
+
+def test_signup_adds_participant(client, sample_activities):
+    # Arrange
+    activity_name = "Chess Club"
+    email = "new@example.com"
+
+    # Act
+    response = client.post(
+        f"/activities/{activity_name}/signup",
+        params={"email": email},
+    )
+
+    # Assert
+    assert response.status_code == 200
+    assert response.json() == {"message": f"Signed up {email} for {activity_name}"}
+    assert email in sample_activities[activity_name]["participants"]
+
+
+def test_signup_rejects_duplicate_participant(client, sample_activities):
+    # Arrange
+    activity_name = "Chess Club"
+    email = "existing@example.com"
+
+    # Act
+    response = client.post(
+        f"/activities/{activity_name}/signup",
+        params={"email": email},
+    )
+
+    # Assert
+    assert response.status_code == 400
+    assert response.json() == {
+        "detail": "Student already signed up for this activity"
+    }
+    assert sample_activities[activity_name]["participants"] == [email]
+
+
+def test_signup_rejects_unknown_activity(client):
+    # Arrange
+    activity_name = "Unknown Club"
+
+    # Act
+    response = client.post(
+        f"/activities/{activity_name}/signup",
+        params={"email": "new@example.com"},
+    )
+
+    # Assert
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Activity not found"}
+
+
+def test_unregister_removes_participant(client, sample_activities):
+    # Arrange
+    activity_name = "Chess Club"
+    email = "existing@example.com"
+
+    # Act
+    response = client.delete(
+        f"/activities/{activity_name}/unregister",
+        params={"email": email},
+    )
+
+    # Assert
+    assert response.status_code == 200
+    assert response.json() == {
+        "message": f"Unregistered {email} from {activity_name}"
+    }
+    assert email not in sample_activities[activity_name]["participants"]
+
+
+def test_unregister_rejects_unknown_activity(client):
+    # Arrange
+    activity_name = "Unknown Club"
+
+    # Act
+    response = client.delete(
+        f"/activities/{activity_name}/unregister",
+        params={"email": "existing@example.com"},
+    )
+
+    # Assert
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Activity not found"}
+
+
+def test_unregister_rejects_unregistered_participant(client):
+    # Arrange
+    activity_name = "Chess Club"
+
+    # Act
+    response = client.delete(
+        f"/activities/{activity_name}/unregister",
+        params={"email": "absent@example.com"},
+    )
+
+    # Assert
+    assert response.status_code == 404
+    assert response.json() == {
+        "detail": "Student not registered for this activity"
+    }
+
+
+def test_signup_requires_email(client, sample_activities):
+    # Arrange
+    activity_name = "Chess Club"
+    participants_before_request = sample_activities[activity_name]["participants"].copy()
+
+    # Act
+    response = client.post(f"/activities/{activity_name}/signup")
+
+    # Assert
+    assert response.status_code == 422
+    assert (
+        sample_activities[activity_name]["participants"]
+        == participants_before_request
+    )
+
+
+def test_unregister_requires_email(client, sample_activities):
+    # Arrange
+    activity_name = "Chess Club"
+    participants_before_request = sample_activities[activity_name]["participants"].copy()
+
+    # Act
+    response = client.delete(f"/activities/{activity_name}/unregister")
+
+    # Assert
+    assert response.status_code == 422
+    assert (
+        sample_activities[activity_name]["participants"]
+        == participants_before_request
+    )
+
+
+def test_unregistering_twice_returns_not_found(client, sample_activities):
+    # Arrange
+    activity_name = "Chess Club"
+    email = "existing@example.com"
+
+    # Act
+    first_response = client.delete(
+        f"/activities/{activity_name}/unregister",
+        params={"email": email},
+    )
+    second_response = client.delete(
+        f"/activities/{activity_name}/unregister",
+        params={"email": email},
+    )
+
+    # Assert
+    assert first_response.status_code == 200
+    assert second_response.status_code == 404
+    assert second_response.json() == {
+        "detail": "Student not registered for this activity"
+    }
+    assert sample_activities[activity_name]["participants"] == []
